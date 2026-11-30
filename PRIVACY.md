@@ -1,6 +1,6 @@
 # Privacy Policy: Related Video Feed for X
 
-_Last updated: November 1, 2026_
+_Last updated: November 30, 2026_
 
 Related Video Feed for X ("the extension") does not collect, store, sell or share any of your data.
 
@@ -14,8 +14,8 @@ Related Video Feed for X ("the extension") does not collect, store, sell or shar
 
 ## What is stored
 
-- Two player settings (muted on/off, auto-next on/off) are saved in your browser with Chrome's
-  extension storage, so they're remembered next time. They never leave your device.
+- Four player settings (muted on/off, auto-next on/off, volume, video quality) are saved in your
+  browser with Chrome's extension storage, so they're remembered next time. They never leave your device.
 
 ## What is not collected
 

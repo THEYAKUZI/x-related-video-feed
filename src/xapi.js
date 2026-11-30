@@ -453,9 +453,15 @@
       .filter((v) => v.content_type === 'video/mp4' && v.url)
       .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
     if (!mp4s.length) return null;
+    // Video URLs contain the size, e.g. /vid/avc1/720x1280/. The short side is the "720p" number.
+    const quality = (url) => {
+      const m = url.match(/\/(\d{2,5})x(\d{2,5})\//);
+      return m ? Math.min(Number(m[1]), Number(m[2])) : 0;
+    };
     return {
       url: mp4s[0].url,
       urls: mp4s.map((v) => v.url),
+      qualities: mp4s.map((v) => quality(v.url)), // same order as urls; 0 = unknown
       poster: m.media_url_https || '',
       isGif: m.type === 'animated_gif',
       aspect: m.video_info.aspect_ratio || null,

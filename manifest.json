@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Related Video Feed for X",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Brings the X app's 'swipe up for more' related-video feed to x.com on desktop. Unofficial.",
   "homepage_url": "https://github.com/THEYAKUZI/x-related-video-feed",
   "icons": {

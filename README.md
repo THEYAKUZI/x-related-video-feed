@@ -30,8 +30,10 @@ extension's card in `chrome://extensions`.
 - Every post with a video gets a blue **▶ Related** button next to like/bookmark.
   Click it to open the feed, starting with that video.
 - Or open a video post and click the extension's toolbar icon (or press **Alt+Shift+V**).
-- When X runs out of related videos, the feed automatically continues from the video you're
-  watching, so it keeps going.
+- Hover the sound button for a volume slider, or scroll over it. The button below it picks the
+  video quality. Both are remembered.
+- In fullscreen, the controls fade out while the mouse is still.
+- When one video's related list runs out, the feed automatically continues from other videos in it.
 
 | Key | Action |
 | --- | --- |
@@ -40,6 +42,7 @@ extension's card in `chrome://extensions`.
 | Space / click | Pause / play |
 | ← / → | Back / forward 5 seconds |
 | M | Mute |
+| - / + | Volume down / up |
 | L | Like |
 | B | Bookmark (adds to your real X bookmarks) |
 | S | **Similar**: restart the feed from the current video |

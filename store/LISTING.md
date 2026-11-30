@@ -21,12 +21,14 @@ HOW IT WORKS
 • Click it to open a full-screen feed: that video first, then related ones, one at a time.
 • Scroll with your mouse wheel or use the arrow keys.
 • The recommendations come from X's own video feed, the same one the mobile app uses.
-• When X runs out of related videos, the feed keeps going from the video you're watching.
+• When one video's related list runs out, the feed continues from other videos in it.
 
 FEATURES
 • Like and bookmark without leaving the feed (saves to your real X bookmarks)
 • "Similar" button to restart the feed from any video
-• Auto-next, mute, fullscreen and keyboard shortcuts (press ? to see them all)
+• Volume slider and video quality picker, both remembered
+• Auto-next, mute and keyboard shortcuts (press ? to see them all)
+• Fullscreen with controls that fade out while you watch
 • Also opens from the toolbar button, or Alt+Shift+V on any video post
 
 PRIVACY
@@ -71,7 +73,7 @@ Adds a full-screen, scrollable feed of related videos to x.com, starting from a 
 
 - **storage**
   ```
-  Saves the user's two player settings (mute and auto-next) so they are remembered between sessions.
+  Saves the user's player settings (mute, auto-next, volume and video quality) so they are remembered between sessions.
   ```
 - **activeTab**
   ```

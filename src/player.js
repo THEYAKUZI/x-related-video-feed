@@ -14,6 +14,8 @@
     similar: 'M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z',
     open: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
     sound: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z',
+    soundLow: 'M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z',
+    quality: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
     muted: 'M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z',
     play: 'M8 5v14l11-7z',
     up: 'M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z',
@@ -43,13 +45,29 @@
   };
 
   // ---- settings (remembered between sessions) ----
-  const settings = { muted: false, autoNext: false };
+  // volume: 0..1. quality: highest "720p"-style number to play, 0 = best available.
+  const settings = { muted: false, autoNext: false, volume: 1, quality: 0 };
   try {
-    chrome.storage.local.get('xrfSettings').then((r) => Object.assign(settings, r?.xrfSettings || {})).catch(() => {});
+    chrome.storage.local.get('xrfSettings').then((r) => {
+      Object.assign(settings, r?.xrfSettings || {});
+      const vol = Number(settings.volume);
+      settings.volume = Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
+      settings.quality = Math.max(0, Number(settings.quality) || 0);
+    }).catch(() => {});
   } catch { /* storage unavailable: use defaults */ }
+  let saveTimer = 0;
   function saveSettings() {
-    try { chrome.storage.local.set({ xrfSettings: { ...settings } }).catch(() => {}); } catch { /* ignore */ }
+    // Debounced, because dragging the volume slider changes the setting many times a second.
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { chrome.storage.local.set({ xrfSettings: { ...settings } }).catch(() => {}); } catch { /* ignore */ }
+    }, 300);
   }
+
+  const FEED_TRIES = 12; // requests in a row that may bring nothing new before the feed gives up
+  const STOP_ON = new Set([401, 403, 429]); // login problems and rate limits: retrying won't help
+  const IDLE_MS = 2500; // fullscreen: hide the controls after the mouse has been still this long
+  const CONTROLS = '.xrf-top, .xrf-rail, .xrf-nav, .xrf-info, .xrf-progress';
 
   // ---- toast (also usable when the player is closed) ----
   let toastEl = null;
@@ -80,6 +98,7 @@
       this.feedSeed = seed;
       this.feedStarted = false;
       this.cursor = null;
+      this.emptyPages = 0; // pages in a row from the current list with nothing new
       this.usedSeeds = new Set([seed.id]);
       this.endCard = null;
       this.lastWheel = 0;
@@ -97,7 +116,7 @@
         el('h3', { text: 'Keyboard shortcuts' }),
         el('dl', {}, [
           ['↓ / J / scroll', 'Next video'], ['↑ / K', 'Previous video'], ['Space', 'Pause / play'],
-          ['← / →', 'Back / forward 5s'], ['M', 'Mute'], ['L', 'Like'], ['B', 'Bookmark'],
+          ['← / →', 'Back / forward 5s'], ['M', 'Mute'], ['- / +', 'Volume down / up'], ['L', 'Like'], ['B', 'Bookmark'],
           ['S', 'More like this video'], ['O', 'Open post'], ['A', 'Auto-next on/off'], ['F', 'Fullscreen'], ['Esc', 'Close'],
         ].flatMap(([k, d]) => [el('dt', {}, k.split(' / ').flatMap((x, i) => [i ? ' ' : null, el('kbd', { text: x })])), el('dd', { text: d })])),
         el('a', {
@@ -147,6 +166,21 @@
       window.addEventListener('keypress', this.blockKey, true);
       this.scroller.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
 
+      // Fullscreen: controls fade out while the mouse is still and come back when it moves.
+      this.onFullscreenChange = () => this.wake();
+      document.addEventListener('fullscreenchange', this.onFullscreenChange);
+      this.root.addEventListener('mousemove', (e) => {
+        // Chrome re-sends the last mouse position after scrolling; only real movement counts.
+        if (e.screenX === this.mouseX && e.screenY === this.mouseY) return;
+        this.mouseX = e.screenX;
+        this.mouseY = e.screenY;
+        this.wake();
+      });
+      this.root.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest?.('.xrf-qual')) this.closeMenus();
+        this.wake();
+      });
+
       this.prevOverflow = document.documentElement.style.overflow;
       document.documentElement.style.overflow = 'hidden';
       document.body.append(this.root);
@@ -176,6 +210,28 @@
       similarBtn.lastChild.textContent = 'Similar';
       openBtn.lastChild.textContent = 'Open';
 
+      // Volume slider pops out when hovering the sound button.
+      const volSlider = el('input', { class: 'xrf-vol-slider', type: 'range', min: '0', max: '100', step: '1', 'aria-label': 'Volume' });
+      volSlider.addEventListener('input', () => this.setVolume(volSlider.value / 100));
+      const volBox = el('div', { class: 'xrf-vol' }, [
+        el('div', { class: 'xrf-vol-pop', title: 'Volume (- / +, or scroll here)' }, volSlider),
+        muteBtn,
+      ]);
+
+      // Quality menu, listing the sizes X has for this video.
+      const sizes = [...new Set((item.video.qualities || []).filter(Boolean))].sort((a, b) => b - a);
+      const qualityBtn = act('quality', 'Video quality', 'quality', () => this.toggleQualityMenu(index));
+      const qualityMenu = el('div', { class: 'xrf-menu', role: 'menu', 'aria-label': 'Video quality' }, [
+        el('h4', { text: 'Quality' }),
+        ...[0, ...sizes].map((q) => el('button', {
+          class: 'xrf-menu-item', role: 'menuitemradio', 'data-q': String(q),
+          text: q ? `${q}p` : 'Best available',
+          onclick: () => this.setQuality(q),
+        })),
+      ]);
+      const qualityBox = el('div', { class: 'xrf-qual' }, [qualityMenu, qualityBtn]);
+      if (sizes.length < 2) qualityBox.style.display = 'none'; // GIFs and single-version videos
+
       const stage = el('div', { class: 'xrf-stage' }, [
         video,
         el('div', { class: 'xrf-tap', onclick: () => this.togglePlay(), ondblclick: () => this.toggleFullscreen() }, [
@@ -194,12 +250,13 @@
         progress,
       ]);
       const ar = item.video.aspect && item.video.aspect[0] && item.video.aspect[1] ? item.video.aspect[0] / item.video.aspect[1] : 9 / 16;
-      stage.style.setProperty('--ar', String(ar));
 
       const slide = el('section', { class: 'xrf-slide', 'data-index': String(index) }, [
         stage,
-        el('div', { class: 'xrf-rail' }, [likeBtn, bookmarkBtn, similarBtn, openBtn, muteBtn]),
+        el('div', { class: 'xrf-rail' }, [likeBtn, bookmarkBtn, similarBtn, openBtn, volBox, qualityBox]),
       ]);
+      // On the slide, not the stage, so the side buttons can line up with the video in fullscreen.
+      slide.style.setProperty('--ar', String(ar));
 
       progress.addEventListener('click', (e) => {
         const r = progress.getBoundingClientRect();
@@ -208,28 +265,55 @@
       video.addEventListener('timeupdate', () => {
         if (video.duration) fill.style.width = `${(video.currentTime / video.duration) * 100}%`;
       });
-      video.addEventListener('play', () => slide.classList.remove('xrf-paused'));
-      video.addEventListener('pause', () => slide.classList.add('xrf-paused'));
+      video.addEventListener('play', () => {
+        slide.classList.remove('xrf-paused');
+        if (index === this.active) this.armIdle();
+      });
+      video.addEventListener('pause', () => {
+        slide.classList.add('xrf-paused');
+        // Pausing brings the controls back (but not a video simply ending before auto-next).
+        if (index === this.active && !video.ended) this.wake();
+      });
       video.addEventListener('ended', () => {
         if (settings.autoNext && index === this.active) this.go(index + 1);
       });
       video.addEventListener('error', () => this.onVideoError(index));
 
-      slide._xrf = { video, likeBtn, bookmarkBtn, muteBtn, variant: 0 };
+      slide._xrf = {
+        video, likeBtn, bookmarkBtn, muteBtn, volSlider, qualityBtn, qualityMenu, qualityBox,
+        variant: this.pickVariant(item),
+      };
       this.renderActions(slide, item);
       return slide;
     }
 
     renderActions(slide, item) {
-      const { likeBtn, bookmarkBtn, muteBtn } = slide._xrf;
+      const { likeBtn, bookmarkBtn, muteBtn, volSlider, qualityBtn, qualityMenu } = slide._xrf;
+      const setIcon = (btn, name) => {
+        if (btn.dataset.icon === name) return;
+        btn.dataset.icon = name;
+        btn.firstChild.innerHTML = icon(name);
+      };
       likeBtn.classList.toggle('xrf-on', item.favorited);
-      likeBtn.firstChild.innerHTML = icon(item.favorited ? 'heartOn' : 'heart');
+      setIcon(likeBtn, item.favorited ? 'heartOn' : 'heart');
       likeBtn.lastChild.textContent = item.likes ? compact(item.likes) : 'Like';
       bookmarkBtn.classList.toggle('xrf-on', item.bookmarked);
-      bookmarkBtn.firstChild.innerHTML = icon(item.bookmarked ? 'bookmarkOn' : 'bookmark');
+      setIcon(bookmarkBtn, item.bookmarked ? 'bookmarkOn' : 'bookmark');
       bookmarkBtn.lastChild.textContent = item.bookmarked ? 'Saved' : 'Save';
-      muteBtn.firstChild.innerHTML = icon(settings.muted ? 'muted' : 'sound');
-      muteBtn.lastChild.textContent = settings.muted ? 'Muted' : 'Sound';
+
+      const vol = settings.muted ? 0 : settings.volume;
+      setIcon(muteBtn, vol === 0 ? 'muted' : vol < 0.5 ? 'soundLow' : 'sound');
+      muteBtn.lastChild.textContent = settings.muted ? 'Muted' : `${Math.round(settings.volume * 100)}%`;
+      volSlider.value = String(Math.round(vol * 100));
+
+      const playing = item.video.qualities?.[slide._xrf.variant] || 0;
+      qualityBtn.lastChild.textContent = playing ? `${playing}p` : 'Quality';
+      for (const b of qualityMenu.querySelectorAll('.xrf-menu-item')) {
+        const q = Number(b.dataset.q);
+        const on = q === 0 ? !settings.quality : !!settings.quality && q === playing;
+        b.classList.toggle('xrf-on', on);
+        b.setAttribute('aria-checked', String(on));
+      }
     }
 
     renderTop() {
@@ -316,14 +400,13 @@
     }
 
     nextSeed() {
-      // Branch off from what's being watched now, falling back to earlier videos.
-      for (let i = Math.min(this.active, this.items.length - 1); i >= 0; i--) {
+      // Branch off from the video being watched, then from the newest videos in the list.
+      // Newer ones are less likely to bring back videos already shown.
+      const order = [this.active];
+      for (let i = this.items.length - 1; i >= 0; i--) if (i !== this.active) order.push(i);
+      for (const i of order) {
         const it = this.items[i];
-        if (!this.usedSeeds.has(it.id)) return { id: it.id, handle: it.screenName };
-      }
-      for (let i = this.items.length - 1; i > this.active; i--) {
-        const it = this.items[i];
-        if (!this.usedSeeds.has(it.id)) return { id: it.id, handle: it.screenName };
+        if (it && !this.usedSeeds.has(it.id)) return { id: it.id, handle: it.screenName };
       }
       return null;
     }
@@ -335,8 +418,12 @@
       this.root.classList.toggle('xrf-is-loading', this.items.length > 0);
       if (!this.items.length) this.showCard('loading');
       try {
+        // When one video's related list runs out, branch off other videos, and only give up
+        // after many requests in a row bring nothing new.
         let added = 0;
-        for (let tries = 0; !added && tries < 4; tries++) {
+        let failures = 0;
+        let lastError = null;
+        for (let tries = 0; !added && tries < FEED_TRIES; tries++) {
           let seed = this.feedSeed;
           const cursor = this.feedStarted ? this.cursor : null;
           if (this.feedStarted && !cursor) {
@@ -344,14 +431,31 @@
             if (!seed) break;
             this.usedSeeds.add(seed.id);
           }
-          const res = await API().relatedVideos(seed.id, seed.handle, cursor);
+          let res;
+          try {
+            res = await API().relatedVideos(seed.id, seed.handle, cursor);
+          } catch (e) {
+            if (gen !== this.gen || this.closed) return;
+            if (STOP_ON.has(e.status) || ++failures >= 3) throw e;
+            // May be just this one post (deleted, private…): branch off another video instead.
+            lastError = e;
+            this.feedStarted = true;
+            this.cursor = null;
+            continue;
+          }
           if (gen !== this.gen || this.closed) return;
+          failures = 0;
+          lastError = null;
           this.feedSeed = seed;
           this.feedStarted = true;
-          this.cursor = res.cursor && res.cursor !== cursor ? res.cursor : null;
           added = this.add(res.items);
+          // Keep paging this video's list while it brings new videos, allowing one page of repeats.
+          if (!cursor) this.emptyPages = 0;
+          this.emptyPages = added ? 0 : this.emptyPages + 1;
+          this.cursor = res.cursor && res.cursor !== cursor && this.emptyPages < 2 ? res.cursor : null;
         }
         if (gen !== this.gen || this.closed) return;
+        if (!added && lastError) throw lastError;
         if (this.endCard?.dataset.kind === 'loading') this.showCard(null);
         if (!added) this.showCard('end');
       } catch (e) {
@@ -398,13 +502,19 @@
     setActive(i) {
       if (i === this.active || !this.slides[i]) return;
       this.active = i;
+      this.closeMenus();
       this.slides.forEach((s, j) => {
         const v = s._xrf.video;
         s.classList.toggle('xrf-active', j === i);
         if (Math.abs(j - i) <= 1) {
           if (!v.getAttribute('src')) {
             v.preload = j === i || j === i + 1 ? 'auto' : 'metadata';
-            v.src = this.items[j].video.urls[s._xrf.variant] || this.items[j].video.url;
+            const variant = this.pickVariant(this.items[j]); // also retries the chosen quality after an earlier error
+            if (variant !== s._xrf.variant) {
+              s._xrf.variant = variant;
+              this.renderActions(s, this.items[j]);
+            }
+            v.src = this.items[j].video.urls[variant] || this.items[j].video.url;
           }
         } else if (v.getAttribute('src')) {
           this.unloadVideo(v);
@@ -414,6 +524,7 @@
       const s = this.slides[i];
       const v = s._xrf.video;
       v.loop = !settings.autoNext || this.items[i].video.isGif;
+      v.volume = settings.volume;
       v.muted = settings.muted;
       this.renderActions(s, this.items[i]);
       this.play(v);
@@ -478,14 +589,112 @@
     }
 
     toggleMute() {
-      settings.muted = !settings.muted;
-      saveSettings();
       const s = this.slides[this.active];
+      // Go by the video itself: the browser may have muted it to allow autoplay.
+      settings.muted = !(s ? s._xrf.video.muted : settings.muted);
+      if (!settings.muted && settings.volume === 0) settings.volume = 0.5;
+      saveSettings();
       if (s) {
+        s._xrf.video.volume = settings.volume;
         s._xrf.video.muted = settings.muted;
         if (!settings.muted && s._xrf.video.paused) this.play(s._xrf.video);
       }
       this.slides.forEach((sl, j) => this.renderActions(sl, this.items[j]));
+    }
+
+    setVolume(vol, announce = false) {
+      settings.volume = Math.min(1, Math.max(0, vol));
+      if (settings.volume > 0) settings.muted = false; // turning it up unmutes
+      saveSettings();
+      const s = this.slides[this.active];
+      if (!s) return;
+      s._xrf.video.volume = settings.volume;
+      s._xrf.video.muted = settings.muted;
+      // Only the visible video; the others catch up when they become active.
+      this.renderActions(s, this.items[this.active]);
+      if (announce) toast(`Volume ${Math.round(settings.volume * 100)}%`);
+    }
+
+    // Keys and wheel step from the last volume, even when muted.
+    nudgeVolume(step, round = true) {
+      const vol = settings.volume + step;
+      this.setVolume(round ? Math.round(vol * 10) / 10 : vol, round);
+    }
+
+    // Index into item.video.urls to play: the biggest version at or below the chosen quality,
+    // or the smallest one if all are bigger. Ties go to the earlier one (higher bitrate).
+    pickVariant(item) {
+      const qs = item.video.qualities || [];
+      const cap = settings.quality || Infinity;
+      let fit = -1;
+      let smallest = -1;
+      qs.forEach((q, i) => {
+        if (!q) return;
+        if (q <= cap && (fit < 0 || q > qs[fit])) fit = i;
+        if (smallest < 0 || q < qs[smallest]) smallest = i;
+      });
+      return fit >= 0 ? fit : smallest >= 0 ? smallest : 0;
+    }
+
+    setQuality(q) {
+      settings.quality = q;
+      saveSettings();
+      this.closeMenus();
+      this.slides.forEach((s, j) => {
+        const item = this.items[j];
+        const want = this.pickVariant(item);
+        const v = s._xrf.video;
+        if (want !== s._xrf.variant) {
+          s._xrf.variant = want;
+          s.classList.remove('xrf-broken'); // the other version may play fine
+          if (v.getAttribute('src')) this.swapSource(v, item.video.urls[want], j === this.active);
+        }
+        this.renderActions(s, item);
+      });
+      toast(q ? `Quality set to ${q}p` : 'Quality set to best available');
+    }
+
+    // Change a video's file, keeping its position and play state.
+    swapSource(v, url, isActive) {
+      const t = v.currentTime;
+      const wasPlaying = !v.paused;
+      v.src = url;
+      if (t > 0) v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(t, v.duration || t); }, { once: true });
+      if (isActive && wasPlaying) this.play(v);
+    }
+
+    toggleQualityMenu(index = this.active) {
+      const box = this.slides[index]?._xrf.qualityBox;
+      if (!box) return;
+      const open = !box.classList.contains('xrf-open');
+      this.closeMenus();
+      box.classList.toggle('xrf-open', open);
+    }
+
+    closeMenus() {
+      for (const b of this.root.querySelectorAll('.xrf-qual.xrf-open')) b.classList.remove('xrf-open');
+    }
+
+    // ---------- fullscreen: hide the controls while the mouse is still ----------
+    armIdle() {
+      clearTimeout(this.idleTimer);
+      if (document.fullscreenElement === this.root) this.idleTimer = setTimeout(() => this.goIdle(), IDLE_MS);
+    }
+
+    wake() {
+      this.root.classList.remove('xrf-idle');
+      this.armIdle();
+    }
+
+    goIdle() {
+      if (this.closed || document.fullscreenElement !== this.root) return;
+      const v = this.slides[this.active]?._xrf.video;
+      // Keep them up while paused, while the mouse is on a control, or while a menu is open.
+      const busy = !v || v.paused || this.root.querySelector(
+        `:is(${CONTROLS}):hover, .xrf-help.xrf-show, .xrf-qual.xrf-open`,
+      );
+      if (busy) this.armIdle();
+      else this.root.classList.add('xrf-idle');
     }
 
     toggleAutoNext() {
@@ -550,6 +759,12 @@
     onWheel(e) {
       if (e.target.closest?.('.xrf-text.xrf-expanded, .xrf-help')) return;
       e.preventDefault();
+      if (e.target.closest?.('.xrf-menu')) return;
+      if (e.target.closest?.('.xrf-vol')) {
+        // Scrolling over the sound button changes the volume. Up = louder, 5% per mouse-wheel notch.
+        this.nudgeVolume(Math.max(-0.05, Math.min(0.05, -e.deltaY / 2000)), false);
+        return;
+      }
       if (Math.abs(e.deltaY) < 2) return;
       const now = performance.now();
       // One swipe/flick = one video. A continuous scroll keeps going about once a second.
@@ -563,7 +778,8 @@
       let handled = true;
       switch (e.key) {
         case 'Escape':
-          if (this.helpBox.classList.contains('xrf-show')) this.toggleHelp();
+          if (this.root.querySelector('.xrf-qual.xrf-open')) this.closeMenus();
+          else if (this.helpBox.classList.contains('xrf-show')) this.toggleHelp();
           else this.close();
           break;
         case 'ArrowDown': case 'PageDown': case 'j': case 'J': this.go(this.active + 1); break;
@@ -572,6 +788,8 @@
         case 'ArrowRight': this.seek(5); break;
         case 'ArrowLeft': this.seek(-5); break;
         case 'm': case 'M': this.toggleMute(); break;
+        case '-': case '_': this.nudgeVolume(-0.1); break;
+        case '=': case '+': this.nudgeVolume(0.1); break;
         case 'l': case 'L': this.toggleLike(); break;
         case 'b': case 'B': this.toggleBookmark(); break;
         case 's': case 'S': this.reseed(); break;
@@ -595,6 +813,8 @@
       window.removeEventListener('keydown', this.onKey, true);
       window.removeEventListener('keyup', this.blockKey, true);
       window.removeEventListener('keypress', this.blockKey, true);
+      document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+      clearTimeout(this.idleTimer);
       if (document.fullscreenElement === this.root) document.exitFullscreen().catch(() => {});
       this.root.remove();
       document.documentElement.style.overflow = this.prevOverflow;
