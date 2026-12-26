@@ -277,7 +277,10 @@
       timeNow = timeNow ?? Math.floor((Date.now() - 1682924400 * 1000) / 1000);
       const timeBytes = [timeNow & 0xff, (timeNow >> 8) & 0xff, (timeNow >> 16) & 0xff, (timeNow >> 24) & 0xff];
       const data = `${method}!${path}!${timeNow}${TX_KEYWORD}${animationKey}`;
-      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)));
+      // Firefox hands content scripts a digest that belongs to the page, and reading it throws
+      // "Permission denied". Cloning it first gives us our own copy.
+      const digest = structuredClone(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)));
+      const hash = new Uint8Array(digest);
       const rnd = randomNum ?? Math.floor(Math.random() * 256);
       const bytes = [...keyBytes, ...timeBytes, ...Array.from(hash.slice(0, 16)), TX_EXTRA_BYTE];
       return bytesToBase64([rnd, ...bytes.map((b) => b ^ rnd)]).replace(/=/g, '');

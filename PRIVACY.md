@@ -15,7 +15,7 @@ Related Video Feed for X ("the extension") does not collect, store, sell or shar
 ## What is stored
 
 - Four player settings (muted on/off, auto-next on/off, volume, video quality) are saved in your
-  browser with Chrome's extension storage, so they're remembered next time. They never leave your device.
+  browser's extension storage, so they're remembered next time. They never leave your device.
 
 ## What is not collected
 

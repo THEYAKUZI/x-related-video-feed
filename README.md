@@ -25,6 +25,16 @@ anywhere except x.com.
 To update later, download the new ZIP, replace the folder, and click the reload icon on the
 extension's card in `chrome://extensions`.
 
+## Install (Firefox 140 or newer)
+
+1. Download **`x-related-video-feed.zip`** from the [latest release](../../releases/latest) and unzip it.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on…** and pick the `manifest.json` in the unzipped folder.
+4. Reload any x.com tabs you already had open.
+
+Firefox removes temporary add-ons when it closes, so you need to load it again after a restart.
+A permanent install needs a version signed by Mozilla.
+
 ## Use
 
 - Every post with a video gets a blue **▶ Related** button next to like/bookmark.
